@@ -149,7 +149,7 @@ check_ollama() {
             
             if [[ -n "$MODELS" ]]; then
                 echo -e "${GREEN}Dostępne modele:${NC}"
-                echo "$MODELS" | while read model; do
+                echo "$MODELS" | while IFS= read -r model; do
                     if [[ "$model" == *"$MODEL"* ]] || [[ "$MODEL" == *"$model"* ]]; then
                         echo -e "  ${GREEN}✓ $model${NC}"
                     else
@@ -275,7 +275,7 @@ fi
 echo -e "${YELLOW}Uruchamianie chunkera...${NC}"
 ./chunker -i "$INPUT_DIR" -o "$CHUNK_DIR" -v
 
-CHUNK_COUNT=$(ls -1 "$CHUNK_DIR"/*.json 2>/dev/null | wc -l)
+CHUNK_COUNT=$(find "$CHUNK_DIR" -maxdepth 1 -type f -name '*.json' -printf '.' | wc -c)
 echo -e "${GREEN}✓ Utworzono $CHUNK_COUNT chunków${NC}"
 echo ""
 
@@ -329,7 +329,6 @@ if [[ "$EXPAND" == true ]]; then
         TIMESTAMP=$(date +%Y%m%d_%H%M%S)
         REWRITEN_OUTPUT="$REWRITEN_DIR/rewritten_${TIMESTAMP}.json"
         TEXT_OUTPUT="$REWRITEN_DIR/rewritten_${TIMESTAMP}.txt"
-        FINAL_OUTPUT="$OUTPUT_DIR/final_${TIMESTAMP}.json"
         
         # Ekspansja z wybranymi parametrami - zapis do /rewriten
         ./ollama_expander \
@@ -406,8 +405,8 @@ if [[ "$EXPAND" == true ]]; then
         echo -e "${GREEN}✓ Wyniki przeniesione do katalogu finish${NC}"
         echo -e "${YELLOW}Finalne pliki w:${NC}"
         echo -e "  DOC:  $FINAL_DOC"
-        [[ -f "$OUTPUT_DIR/$(basename $REWRITEN_OUTPUT)" ]] && echo -e "  JSON: $OUTPUT_DIR/$(basename $REWRITEN_OUTPUT)"
-        [[ -f "$OUTPUT_DIR/$(basename $TEXT_OUTPUT)" ]] && echo -e "  TXT:  $OUTPUT_DIR/$(basename $TEXT_OUTPUT)"
+        [[ -f "$OUTPUT_DIR/$(basename "$REWRITEN_OUTPUT")" ]] && echo -e "  JSON: $OUTPUT_DIR/$(basename "$REWRITEN_OUTPUT")"
+        [[ -f "$OUTPUT_DIR/$(basename "$TEXT_OUTPUT")" ]] && echo -e "  TXT:  $OUTPUT_DIR/$(basename "$TEXT_OUTPUT")"
     fi
 else
     echo -e "${BLUE}=== KROK 3: Pominięto ekspansję ===${NC}"

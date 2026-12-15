@@ -14,11 +14,10 @@ DOC_GENERATOR_SRC = src/doc_generator.cpp
 # Flags dla mempalace client i ollama expander (wymaga CURL i nlohmann/json)
 COMMON_LDFLAGS = -lcurl
 
-.PHONY: all clean test install help mempalace chunker expander docgenerator
+.PHONY: all clean test test-mempalace test-expander test-docgenerator install help mempalace expander docgenerator
 
 all: $(CHUNKER_TARGET) $(MEMPALACE_TARGET) $(OLLAMA_EXPANDER_TARGET) $(DOC_GENERATOR_TARGET)
 
-chunker: $(CHUNKER_TARGET)
 
 mempalace: $(MEMPALACE_TARGET)
 
@@ -46,10 +45,7 @@ clean:
 	rm -rf tasks/*
 
 test: $(CHUNKER_TARGET)
-	@echo "Tworzenie plikow testowych..."
-	mkdir -p input
-	echo "# Rozdzial 1" > input/test1.txt
-	./$(CHUNKER_TARGET) -v
+	python3 tests/test_chunker_smoke.py -v
 
 test-mempalace: $(MEMPALACE_TARGET)
 	@echo "Testowanie mempalace client..."
