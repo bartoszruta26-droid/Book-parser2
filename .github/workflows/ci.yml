@@ -43,7 +43,7 @@ jobs:
     
     - name: Compile C++ tools
       run: |
-        make all
+        make -B all
     
     - name: Run tests
       run: |
