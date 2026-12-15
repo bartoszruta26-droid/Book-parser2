@@ -17,12 +17,9 @@ NC='\033[0m' # No Color
 # Wartości domyślne
 TASKS_DIR="./tasks"
 LOGS_DIR="./logs"
-CONFIG_FILE="./orchestrator_config.json"
 MAX_RETRIES=3
 RETRY_DELAY=5
-PRIORITY_LOW=1
 PRIORITY_MEDIUM=5
-PRIORITY_HIGH=10
 
 print_help() {
     echo "=== Orchestrator Zadań (Krok 7) ==="
@@ -63,7 +60,8 @@ init_directories() {
 log_message() {
     local level="$1"
     local message="$2"
-    local timestamp=$(date +"%Y-%m-%d %H:%M:%S")
+    local timestamp
+    timestamp=$(date +"%Y-%m-%d %H:%M:%S")
     echo "[$timestamp] [$level] $message" >> "$LOGS_DIR/orchestrator.log"
     
     case "$level" in
@@ -82,9 +80,11 @@ create_task() {
     local priority="${3:-$PRIORITY_MEDIUM}"
     local payload="$4"
     
-    local task_id=$(date +%Y%m%d_%H%M%S)_$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo $RANDOM)
+    local task_id
+    task_id=$(date +%Y%m%d_%H%M%S)_$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo $RANDOM)
     local task_file="$TASKS_DIR/pending/${task_id}.json"
-    local timestamp=$(date -Iseconds)
+    local timestamp
+    timestamp=$(date -Iseconds)
     
     cat > "$task_file" << EOF
 {
@@ -109,10 +109,14 @@ EOF
 
 # Funkcja pobierająca status zadań
 get_task_status() {
-    local pending=$(ls -1 "$TASKS_DIR/pending"/*.json 2>/dev/null | wc -l || echo "0")
-    local running=$(ls -1 "$TASKS_DIR/running"/*.json 2>/dev/null | wc -l || echo "0")
-    local completed=$(ls -1 "$TASKS_DIR/completed"/*.json 2>/dev/null | wc -l || echo "0")
-    local failed=$(ls -1 "$TASKS_DIR/failed"/*.json 2>/dev/null | wc -l || echo "0")
+    local pending
+    pending=$(find "$TASKS_DIR/pending" -maxdepth 1 -type f -name '*.json' -printf '.' | wc -c)
+    local running
+    running=$(find "$TASKS_DIR/running" -maxdepth 1 -type f -name '*.json' -printf '.' | wc -c)
+    local completed
+    completed=$(find "$TASKS_DIR/completed" -maxdepth 1 -type f -name '*.json' -printf '.' | wc -c)
+    local failed
+    failed=$(find "$TASKS_DIR/failed" -maxdepth 1 -type f -name '*.json' -printf '.' | wc -c)
     
     echo ""
     echo -e "${BLUE}========================================${NC}"
@@ -134,15 +138,19 @@ run_pending_tasks() {
     
     local tasks_run=0
     
-    # Sortuj zadania po priorytecie (najwyższy pierwszy)
-    for task_file in $(ls -t "$TASKS_DIR/pending"/*.json 2>/dev/null); do
+    # Zachowaj dotychczasową kolejność według czasu modyfikacji (najnowsze pierwsze).
+    local task_file
+    while IFS= read -r -d '' task_file; do
         if [[ ! -f "$task_file" ]]; then
             continue
         fi
         
-        local task_id=$(basename "$task_file" .json)
-        local task_name=$(grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"' "$task_file" | cut -d'"' -f4)
-        local task_type=$(grep -o '"type"[[:space:]]*:[[:space:]]*"[^"]*"' "$task_file" | cut -d'"' -f4)
+        local task_id
+        task_id=$(basename "$task_file" .json)
+        local task_name
+        task_name=$(grep -o '"name"[[:space:]]*:[[:space:]]*"[^"]*"' "$task_file" | cut -d'"' -f4)
+        local task_type
+        task_type=$(grep -o '"type"[[:space:]]*:[[:space:]]*"[^"]*"' "$task_file" | cut -d'"' -f4)
         
         log_message "INFO" "Uruchamianie zadania: $task_id ($task_name)"
         
@@ -151,7 +159,8 @@ run_pending_tasks() {
         
         # Aktualizuj status
         local running_file="$TASKS_DIR/running/${task_id}.json"
-        local timestamp=$(date -Iseconds)
+        local timestamp
+        timestamp=$(date -Iseconds)
         sed -i "s/\"status\": \"pending\"/\"status\": \"running\"/" "$running_file"
         sed -i "s/\"updated_at\": \"[^\"]*\"/\"updated_at\": \"$timestamp\"/" "$running_file"
         
@@ -197,7 +206,7 @@ run_pending_tasks() {
         fi
         
         tasks_run=$((tasks_run + 1))
-    done
+    done < <(find "$TASKS_DIR/pending" -maxdepth 1 -type f -name '*.json' -printf '%T@ %p\0' | sort -z -k1,1nr | cut -z -d ' ' -f2-)
     
     if [[ $tasks_run -eq 0 ]]; then
         log_message "INFO" "Brak zadań do przetworzenia"
@@ -209,17 +218,21 @@ run_pending_tasks() {
 # Funkcja obsługująca nieudane zadania
 handle_failed_task() {
     local task_file="$1"
-    local task_id=$(basename "$task_file" .json)
+    local task_id
+    task_id=$(basename "$task_file" .json)
     
-    local retries=$(grep -o '"retries"[[:space:]]*:[[:space:]]*[0-9]*' "$task_file" | grep -o '[0-9]*')
-    local max_retries=$(grep -o '"max_retries"[[:space:]]*:[[:space:]]*[0-9]*' "$task_file" | grep -o '[0-9]*')
+    local retries
+    retries=$(grep -o '"retries"[[:space:]]*:[[:space:]]*[0-9]*' "$task_file" | grep -o '[0-9]*')
+    local max_retries
+    max_retries=$(grep -o '"max_retries"[[:space:]]*:[[:space:]]*[0-9]*' "$task_file" | grep -o '[0-9]*')
     
     retries=$((retries + 1))
     
     if [[ $retries -lt $max_retries ]]; then
         log_message "WARNING" "Ponawianie zadania: $task_id (próba $retries/$max_retries)"
         
-        local timestamp=$(date -Iseconds)
+        local timestamp
+        timestamp=$(date -Iseconds)
         sed -i "s/\"retries\": [0-9]*/\"retries\": $retries/" "$task_file"
         sed -i "s/\"updated_at\": \"[^\"]*\"/\"updated_at\": \"$timestamp\"/" "$task_file"
         sed -i "s/\"status\": \"running\"/\"status\": \"pending\"/" "$task_file"
@@ -231,7 +244,8 @@ handle_failed_task() {
     else
         log_message "ERROR" "Zadanie przekroczyło limit powtórzeń: $task_id"
         
-        local timestamp=$(date -Iseconds)
+        local timestamp
+        timestamp=$(date -Iseconds)
         sed -i "s/\"status\": \"running\"/\"status\": \"failed\"/" "$task_file"
         sed -i "s/\"updated_at\": \"[^\"]*\"/\"updated_at\": \"$timestamp\"/" "$task_file"
         sed -i "s/\"error\": null/\"error\": \"Max retries exceeded\"/" "$task_file"
@@ -251,8 +265,10 @@ retry_failed_tasks() {
             continue
         fi
         
-        local task_id=$(basename "$task_file" .json)
-        local timestamp=$(date -Iseconds)
+        local task_id
+        task_id=$(basename "$task_file" .json)
+        local timestamp
+        timestamp=$(date -Iseconds)
         
         # Resetuj licznik powtórzeń i status
         sed -i "s/\"retries\": [0-9]*/\"retries\": 0/" "$task_file"
@@ -295,7 +311,8 @@ cleanup_completed() {
 send_notification() {
     local type="$1"
     local message="$2"
-    local timestamp=$(date +"%Y-%m-%d %H:%M:%S")
+    local timestamp
+    timestamp=$(date +"%Y-%m-%d %H:%M:%S")
     
     log_message "INFO" "Wysyłanie powiadomienia ($type): $message"
     
@@ -303,9 +320,11 @@ send_notification() {
         email)
             # Przykładowa integracja z mailx/sendmail
             if command -v mail &> /dev/null; then
-                echo "$message" | mail -s "Orchestrator Notification" "${NOTIFY_EMAIL:-user@example.com}" 2>/dev/null && \
-                    log_message "SUCCESS" "Powiadomienie email wysłane" || \
+                if echo "$message" | mail -s "Orchestrator Notification" "${NOTIFY_EMAIL:-user@example.com}" 2>/dev/null; then
+                    log_message "SUCCESS" "Powiadomienie email wysłane"
+                else
                     log_message "WARNING" "Nie udało się wysłać email"
+                fi
             else
                 log_message "WARNING" "mail nie jest zainstalowany - pomijam wysyłkę email"
             fi
@@ -313,10 +332,12 @@ send_notification() {
         telegram)
             # Przykładowa integracja z Telegram Bot API
             if [[ -n "$TELEGRAM_BOT_TOKEN" ]] && [[ -n "$TELEGRAM_CHAT_ID" ]]; then
-                curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
-                    -d "chat_id=${TELEGRAM_CHAT_ID}&text=${message}" > /dev/null 2>&1 && \
-                    log_message "SUCCESS" "Powiadomienie Telegram wysłane" || \
+                if curl -s -X POST "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage" \
+                    -d "chat_id=${TELEGRAM_CHAT_ID}&text=${message}" > /dev/null 2>&1; then
+                    log_message "SUCCESS" "Powiadomienie Telegram wysłane"
+                else
                     log_message "WARNING" "Nie udało się wysłać powiadomienia Telegram"
+                fi
             else
                 log_message "WARNING" "Brak konfiguracji Telegram - symulacja wysyłki"
                 echo "[TELEGRAM] $timestamp: $message"
@@ -325,11 +346,13 @@ send_notification() {
         discord)
             # Przykładowa integracja z Discord Webhook
             if [[ -n "$DISCORD_WEBHOOK_URL" ]]; then
-                curl -s -X POST "$DISCORD_WEBHOOK_URL" \
+                if curl -s -X POST "$DISCORD_WEBHOOK_URL" \
                     -H "Content-Type: application/json" \
-                    -d "{\"content\": \"$message\"}" > /dev/null 2>&1 && \
-                    log_message "SUCCESS" "Powiadomienie Discord wysłane" || \
+                    -d "{\"content\": \"$message\"}" > /dev/null 2>&1; then
+                    log_message "SUCCESS" "Powiadomienie Discord wysłane"
+                else
                     log_message "WARNING" "Nie udało się wysłać powiadomienia Discord"
+                fi
             else
                 log_message "WARNING" "Brak konfiguracji Discord - symulacja wysyłki"
                 echo "[DISCORD] $timestamp: $message"
@@ -371,7 +394,8 @@ scale_priorities() {
     log_message "INFO" "Skalowanie priorytetów zadań..."
     
     # Zadania oczekujące dłużej niż 1 godzinę otrzymują wyższy priorytet
-    local current_time=$(date +%s)
+    local current_time
+    current_time=$(date +%s)
     local one_hour=3600
     
     for task_file in "$TASKS_DIR/pending"/*.json; do
@@ -379,17 +403,23 @@ scale_priorities() {
             continue
         fi
         
-        local created_at=$(grep -o '"created_at"[[:space:]]*:[[:space:]]*"[^"]*"' "$task_file" | cut -d'"' -f4)
-        local created_ts=$(date -d "$created_at" +%s 2>/dev/null || echo "$current_time")
-        local age=$((current_time - created_ts))
+        local created_at
+        created_at=$(grep -o '"created_at"[[:space:]]*:[[:space:]]*"[^"]*"' "$task_file" | cut -d'"' -f4)
+        local created_ts
+        created_ts=$(date -d "$created_at" +%s 2>/dev/null || echo "$current_time")
+        local age
+        age=$((current_time - created_ts))
         
         if [[ $age -gt $one_hour ]]; then
-            local current_priority=$(grep -o '"priority"[[:space:]]*:[[:space:]]*[0-9]*' "$task_file" | grep -o '[0-9]*')
-            local new_priority=$((current_priority + 2))
+            local current_priority
+            current_priority=$(grep -o '"priority"[[:space:]]*:[[:space:]]*[0-9]*' "$task_file" | grep -o '[0-9]*')
+            local new_priority
+            new_priority=$((current_priority + 2))
             
             sed -i "s/\"priority\": [0-9]*/\"priority\": $new_priority/" "$task_file"
             
-            local task_id=$(basename "$task_file" .json)
+            local task_id
+            task_id=$(basename "$task_file" .json)
             log_message "INFO" "Podwyższono priorytet zadania: $task_id ($current_priority -> $new_priority)"
         fi
     done
